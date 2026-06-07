@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bard Painter — демо интеграции с калькулятором</title>
+    <link rel="stylesheet" type="text/css" href="../css/bard-room-planner.css">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            background: #f4f6f8;
+            color: #1a1a1a;
+        }
+        .page {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 24px 16px 40px;
+        }
+        header {
+            margin-bottom: 20px;
+        }
+        header h1 {
+            margin: 0 0 8px;
+            font-size: 1.6rem;
+        }
+        header p {
+            margin: 0;
+            color: #555;
+            max-width: 760px;
+            line-height: 1.5;
+        }
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 340px;
+            gap: 16px;
+            align-items: start;
+        }
+        .panel {
+            background: #fff;
+            border: 1px solid #dde3ea;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+        }
+        .panel-title {
+            padding: 12px 16px;
+            font-weight: 600;
+            border-bottom: 1px solid #eef2f6;
+            background: #fafbfc;
+        }
+        #paint-body {
+            width: 100%;
+            height: 620px;
+        }
+        .calculator {
+            padding: 16px;
+        }
+        .calculator label {
+            display: block;
+            font-size: 0.85rem;
+            color: #666;
+            margin-bottom: 4px;
+        }
+        .calculator select,
+        .calculator input {
+            width: 100%;
+            padding: 8px 10px;
+            margin-bottom: 12px;
+            border: 1px solid #ccd5df;
+            border-radius: 6px;
+            font-size: 0.95rem;
+        }
+        .result {
+            background: #f8fafc;
+            border: 1px dashed #c5d0dc;
+            border-radius: 8px;
+            padding: 12px;
+            min-height: 180px;
+            font-size: 0.9rem;
+            line-height: 1.55;
+            white-space: pre-wrap;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .result.empty {
+            color: #888;
+            font-family: inherit;
+        }
+        .hint {
+            margin-top: 12px;
+            font-size: 0.82rem;
+            color: #666;
+            line-height: 1.45;
+        }
+        .status {
+            display: inline-block;
+            margin-top: 8px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            background: #eef2f6;
+            color: #555;
+        }
+        .status.ready {
+            background: #e6f6ea;
+            color: #1f7a33;
+        }
+        .log {
+            margin-top: 16px;
+            font-size: 0.8rem;
+            color: #777;
+        }
+        @media (max-width: 960px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+            #paint-body {
+                height: 480px;
+            }
+        }
+    </style>
+    <script src="../js/tools.js"></script>
+    <script src="../js/main.js"></script>
+    <script src="../js/integration.js"></script>
+</head>
+<body>
+    <div class="page">
+        <header>
+            <h1>Bard Painter — демо для партнёров</h1>
+            <p>
+                Нарисуйте контур комнаты слева, замкните фигуру и нажмите «Подтвердить» в панели результатов.
+                Справа — пример стороннего калькулятора (например, напольное покрытие), который получает
+                геометрию через открытый API.
+            </p>
+        </header>
+
+        <div class="layout">
+            <section class="panel">
+                <div class="panel-title">Редактор плана помещения</div>
+                <div id="paint-body" class="bard-room-planner"></div>
+            </section>
+
+            <aside class="panel">
+                <div class="panel-title">Калькулятор покрытия (пример интеграции)</div>
+                <div class="calculator">
+                    <label for="product">Продукт</label>
+                    <select id="product">
+                        <option value="laminate">Ламинат (упаковка 2.13 м²)</option>
+                        <option value="tile">Плитка (упаковка 1.44 м²)</option>
+                        <option value="linoleum">Линолеум (рулон 3 м шириной)</option>
+                    </select>
+
+                    <label for="waste">Запас, %</label>
+                    <input id="waste" type="number" min="0" max="30" value="10">
+
+                    <div id="status" class="status">Ожидание чертежа…</div>
+
+                    <div id="result" class="result empty">Данные появятся после подтверждения плана.</div>
+
+                    <p class="hint">
+                        Подсказки: клик — точка; Enter — ввод длины стороны; Esc — замкнуть;
+                        двойной клик по точке — удалить; Ctrl+Z — отмена последней точки.
+                    </p>
+
+                    <div id="event-log" class="log"></div>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <script>
+        var eventLogEl = document.getElementById('event-log');
+        var resultEl = document.getElementById('result');
+        var statusEl = document.getElementById('status');
+
+        function logEvent(name) {
+            var time = new Date().toLocaleTimeString();
+            eventLogEl.textContent = '[' + time + '] ' + name;
+        }
+
+        function calcPackages(areaSqM, wastePercent, product) {
+            var areaWithWaste = areaSqM * (1 + wastePercent / 100);
+            var packSize = product === 'laminate' ? 2.13 : product === 'tile' ? 1.44 : 0;
+            var packs = packSize ? Math.ceil(areaWithWaste / packSize) : 0;
+
+            return {
+                areaWithWaste: areaWithWaste,
+                packs: packs,
+                packSize: packSize
+            };
+        }
+
+        function renderCalculator(room) {
+            var product = document.getElementById('product').value;
+            var waste = Number(document.getElementById('waste').value) || 0;
+            var calc = calcPackages(room.areaSqM, waste, product);
+            var lines = [];
+
+            lines.push('Площадь: ' + room.areaSqM.toFixed(2) + ' м²');
+            lines.push('Периметр: ' + room.perimeterM.toFixed(2) + ' м');
+            lines.push('Углов: ' + room.corners);
+            lines.push('');
+            lines.push('Стороны (см):');
+            room.walls.forEach(function(w) {
+                lines.push('  ' + w.index + ') ' + w.lengthCm);
+            });
+            lines.push('');
+            lines.push('С запасом ' + waste + '%: ' + calc.areaWithWaste.toFixed(2) + ' м²');
+
+            if (product === 'linoleum') {
+                var minSide = Math.min.apply(null, room.walls.map(function(w) { return w.lengthCm; }));
+                lines.push('Линолеум: рулон 3 м, мин. сторона ~' + (minSide / 100).toFixed(2) + ' м');
+            } else {
+                lines.push('Упаковок: ' + calc.packs + ' × ' + calc.packSize + ' м²');
+            }
+
+            resultEl.className = 'result';
+            resultEl.textContent = lines.join('\n');
+            statusEl.className = 'status ready';
+            statusEl.textContent = 'План подтверждён — калькулятор обновлён';
+        }
+
+        function onCalculatorInputChange() {
+            if (BardPainter.isReady()) {
+                renderCalculator(BardPainter.getRoomData());
+            }
+        }
+
+        document.getElementById('product').addEventListener('change', onCalculatorInputChange);
+        document.getElementById('waste').addEventListener('input', onCalculatorInputChange);
+
+        paintInit({
+            parentId: 'paint-body',
+            done: function() {
+                logEvent('done — контур замкнут, открыта панель результатов');
+                statusEl.className = 'status';
+                statusEl.textContent = 'Контур готов — нажмите «Подтвердить»';
+            },
+            confirm: function() {
+                var room = BardPainter.getRoomData();
+                logEvent('confirm — данные переданы калькулятору');
+                if (room) {
+                    renderCalculator(room);
+                    log('BardPainter export:', room);
+                }
+            },
+            destroy: function() {
+                logEvent('destroy');
+            }
+        });
+    </script>
+</body>
+</html>
